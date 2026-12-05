@@ -1,0 +1,151 @@
+now everything is running, the digital signage application is running in the default website. only one critical issue has happened/is there. so there are multiple sites in default website in IIS, and they were opening using https://[something
+ different text].eip.tdk-prod.net/[and here application name], but as the IT sir started the process for the digital signage application, somehow digital signage they put in the starting url section which should not be there. https://digitalsignage.eip.tdk-prod.net/Digital_Signage/admin.html
+?, are you understanding what i am trying to say? so we want to know how do we fix this issue. is this issue fixable? and how did this issue happened. 
+Yes — I understand completely, and this is 100% fixable in ~2 minutes inside IIS Manager without touching your code.
+
+How This Happened
+In IIS, every application inside Default Web Site (api, idc, metalizerweb, portal, and Digital_Signage) shares the Host name and SSL certificate set on Default Web Site → Bindings.
+
+When IT set up Digital Signage, they edited/replaced Default Web Site's existing https : 443 binding with digitalsignage.eip.tdk-prod.net (its Host name and/or SSL certificate) instead of keeping the original binding for the other apps. Because they live under the same Default Web Site, replacing that binding changed the starting URL/certificate for all the other applications under Default Web Site.
+
+How to Fix It (2 Clean Ways in IIS Manager)
+Have your IT Sir open IIS Manager → Default Web Site → Bindings... (right pane) and pick Option A or Option B:
+
+Option A: Keep BOTH Working Side-by-Side (Recommended — Best of Both Worlds)
+IIS 10 lets Default Web Site hold two HTTPS bindings on port 443 at the same time using SNI:
+
+Restore the original HTTPS (443) binding on Default Web Site:
+Set the Host name (or blank if it was originally blank) and SSL certificate back to what the other apps originally used (<original>.eip.tdk-prod.net).
+(If it has a Host name, check Require Server Name Indication (SNI).)
+Add a SECOND HTTPS (443) binding on Default Web Site for Digital Signage:
+Click Add... → Type: https, Port: 443
+Host name: digitalsignage.eip.tdk-prod.net
+✅ Check Require Server Name Indication (SNI)
+SSL certificate: Select the digitalsignage.eip.tdk-prod.net DigiCert certificate
+Result:
+All existing apps keep working at https://<original>.eip.tdk-prod.net/<AppName>.
+Digital Signage keeps working at https://digitalsignage.eip.tdk-prod.net/Digital_Signage/admin.html (no TV APK changes needed!).
+Option B: Do NOT Use digitalsignage.eip.tdk-prod.net at All (Use the Existing Domain for Everything)
+If Senior Sir wants Digital Signage to open under the exact same starting URL as idc, metalizerweb, portal (https://<original>.eip.tdk-prod.net/Digital_Signage/):
+
+In Default Web Site → Bindings..., put back ONLY the original Host name & original SSL certificate and remove digitalsignage.eip.tdk-prod.net.
+No IIS server code change is needed: D:\Digital_Signage works automatically at https://<original>.eip.tdk-prod.net/Digital_Signage/admin.html because admin.html (APP_BASE) only checks the /Digital_Signage path, not the domain name.
+On the Android TVs: Edit the Server Host / App URL box to <original>.eip.tdk-prod.net/Digital_Signage (Port 443, Override IP 172.26.60.66 if no DNS — assuming the original site's SSL cert is trusted on Android). (Let me know that exact domain if you want it prefilled in a new APK.)
+
+how can i know previously applied original Host name & original SSL certificate and remove digitalsignage.eip.tdk-prod.net. because what happening is suppose digital_signage is a site under default website. and it was getting opened by https://digitalsignage.eip.tdk-prod.net/Digital_Signage/admin.html
+  but it is now getting opened by https://compressormonitoring.eip.tdk-prod.net/Digital_Signage/admin.html
+ so confusion is raising. 
+1. How to Find the Original Host Name & Original SSL Certificate (svna0024)
+Windows IIS automatically saves configuration snapshots in C:\inetpub\history\ every time changes are made. Have your IT Sir run these in PowerShell (Run as Administrator) on svna0024:
+
+powershell
+
+
+# Step 1: List IIS automatic config backups (pick a folder dated BEFORE Dec 2 / Dec 4)
+Get-ChildItem C:\inetpub\history\CFGHISTORY_* | Sort-Object LastWriteTime | Select-Object Name, LastWriteTime
+Replace CFGHISTORY_00000000XX with a folder from before you started Digital Signage setup to see the exact original Default Web Site Host name and certificateHash:
+
+powershell
+
+
+[xml]$cfg = Get-Content "C:\inetpub\history\CFGHISTORY_00000000XX\applicationHost.config"
+($cfg.configuration.'system.applicationHost'.sites.site | Where-Object name -eq 'Default Web Site').bindings.binding |
+  Format-Table protocol, bindingInformation, sslFlags, certificateHash -AutoSize
+Match that certificateHash (Thumbprint) against the certificates installed on svna0024:
+
+powershell
+
+
+Get-ChildItem Cert:\LocalMachine\My | Select-Object Subject, FriendlyName, Thumbprint, NotAfter | Format-Table -AutoSize
+And see what bindings currently exist right now on Default Web Site and ATOM:
+
+powershell
+
+
+Import-Module WebAdministration
+Get-Website | ForEach-Object {
+    $s = $_.Name
+    $_.Bindings.Collection | ForEach-Object {
+        [PSCustomObject]@{ Site=$s; Protocol=$_.protocol; Binding=$_.bindingInformation; SslFlags=$_.sslFlags; Thumbprint=$_.certificateHash }
+    }
+} | Format-Table -AutoSize
+2. Why Both Domains Open Digital_Signage (and How to Stop the Confusion)
+Inside IIS, a domain (Host name) belongs to the whole Website (Default Web Site), NOT to individual sub-folders (api, idc, metalizerweb, portal, Digital_Signage).
+
+So as long as Digital_Signage is inside Default Web Site:
+
+Every binding on Default Web Site opens every sub-application inside Default Web Site.
+That is why https://compressormonitoring.eip.tdk-prod.net/Digital_Signage/admin.html also opens Digital Signage right now.
+3. How to Cleanly Keep ONLY One URL (Zero Confusion)
+Pick whichever rule your IT / Senior Sir wants:
+
+If you want to REMOVE digitalsignage.eip.tdk-prod.net and use ONLY compressormonitoring.eip.tdk-prod.net:
+In IIS Manager → Default Web Site → Bindings...:
+Remove any https binding for digitalsignage.eip.tdk-prod.net.
+Keep ONLY the original https : 443 binding from CFGHISTORY above (Host name: compressormonitoring.eip.tdk-prod.net, SSL cert: original cert).
+(Note: If the original https : 443 binding on Default Web Site had a blank Host name, IIS will still accept digitalsignage.eip.tdk-prod.net unless either a specific Host name is set or IT removes the digitalsignage.eip.tdk-prod.net DNS record.)
+Server (D:\Digital_Signage): Zero changes needed — https://compressormonitoring.eip.tdk-prod.net/Digital_Signage/admin.html already works as-is.
+Android TV App (TDK Digital Signage v1.2): On the TV screen, edit Server Host / App URL to:
+compressormonitoring.eip.tdk-prod.net/Digital_Signage (Port 443, and 172.26.60.66 in Server IP Override if Machine Zone has no DNS).
+(Let me know if you want compressormonitoring.eip.tdk-prod.net/Digital_Signage prefilled in a new APK build too!)
+(Conversely, if you ever wanted Digital_Signage to open ONLY on digitalsignage... and NOT on compressormonitoring...:)
+Because Default Web Site shares bindings across all sub-apps, you can either keep both SNI bindings on Default Web Site and add a 4-line IIS URL Rewrite rule (we saw URL Rewrite installed on svna0024), or move Digital_Signage into its own Website with SNI on both sites.
+
+
+we checked in file explorer in inetpud folder history, there was only yesterday timed folders, and i think we did this 3-4 days back, so can we just know somehow where are the bindings? 
+That happens because IIS's C:\inetpub\history only keeps the last 10 automatic snapshots by default, so yesterday's edits pushed out the older ones.
+
+Here is where bindings are stored and how to recover the exact original Host name & SSL certificate on svna0024:
+
+1. Where IIS Stores Bindings Right Now
+In IIS Manager (GUI): Click Default Web Site (under Sites) → click Bindings... in the right-hand Actions pane.
+On Disk (Config File): Open C:\Windows\System32\inetsrv\config\applicationHost.config and search for <site name="Default Web Site"> → <bindings>.
+Or print all current bindings in PowerShell (Run as Administrator) on svna0024:
+
+powershell
+
+
+Import-Module WebAdministration
+Get-Website | ForEach-Object {
+    $s = $_.Name
+    $_.Bindings.Collection | ForEach-Object {
+        [PSCustomObject]@{ Site=$s; Protocol=$_.protocol; Binding=$_.bindingInformation; SslFlags=$_.sslFlags; Thumbprint=$_.certificateHash }
+    }
+} | Format-Table -AutoSize
+2. How to Recover the Original Host Name & SSL Certificate (4 Ways)
+Way A — Check All Installed SSL Certificates on svna0024 (Fastest!)
+Usually a server only has 1–3 SSL certificates installed, and each certificate literally has the exact domain name(s) written inside it (Subject and SAN). Run in PowerShell (Admin):
+
+powershell
+
+
+Get-ChildItem Cert:\LocalMachine\My | ForEach-Object {
+    $san = ($_.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.17' } | ForEach-Object { $_.Format($false) }) -join '; '
+    [PSCustomObject]@{ Subject=$_.Subject; FriendlyName=$_.FriendlyName; Thumbprint=$_.Thumbprint; NotAfter=$_.NotAfter; SAN=$san }
+} | Format-Table -Wrap
+Look for the certificate covering compressormonitoring.eip.tdk-prod.net (or a wildcard *.eip.tdk-prod.net) — that tells you the exact original SSL certificate (and whether it's a wildcard or single-domain cert).
+
+Way B — Check Windows "Previous Versions" on applicationHost.config
+If Volume Shadow Copies / server snapshots are enabled on C::
+
+In File Explorer on svna0024, go to C:\Windows\System32\inetsrv\config\
+Right-click applicationHost.config → Properties → Previous Versions tab.
+If a version from before Dec 2 appears, open it (do not overwrite live config — just view it!) and read <site name="Default Web Site"><bindings>.
+Way C — Check IIS Log Files From Before Dec 2
+Run in PowerShell on svna0024 to inspect old logs in C:\inetpub\logs\LogFiles\:
+
+powershell
+
+
+Get-ChildItem C:\inetpub\logs\LogFiles -Recurse -Filter *.log |
+  Where-Object { $_.LastWriteTime -lt '2026-12-02' } |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 3 |
+  ForEach-Object { "== $($_.FullName) =="; Get-Content $_.FullName -TotalCount 25 }
+(If cs-host or cs(Referer) is enabled in #Fields:, it will show the exact original domain users visited before Dec 2.)
+
+Way D — Check Office User Browser Bookmark / DNS Records
+Even simpler: check what URL people use to open portal / idc / metalizerweb (you already saw compressormonitoring.eip.tdk-prod.net!), or ask IT to check the DNS A/CNAME records pointing to 172.26.60.66 (svna0024).
+If you run the Way A (Certificates) and current Get-Website Bindings commands above and paste the output here, I can tell you the exact binding values to restore!
+
+
